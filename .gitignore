@@ -4,3 +4,8 @@ dist-web/
 .DS_Store
 *.log
 .mac_deps_ok
+popolam.db
+popolam.db-*
+*.db
+*.db-shm
+*.db-wal

@@ -6,6 +6,7 @@ import cors from '@fastify/cors';
 import type Anthropic from '@anthropic-ai/sdk';
 import { recognizeReceipt } from '../src/lib/receipt/index.js';
 import { makeSandboxClient } from '../scripts/sandbox-client.js';
+import { openDb } from '../src/lib/db.js';
 
 // Node 22 умеет читать .env сам. В dev запускаемся из корня папки, где лежит .env.
 try {
@@ -67,6 +68,93 @@ app.post('/api/recognize', async (req, reply) => {
     const message = err instanceof Error ? err.message : 'Не удалось распознать чек';
     return reply.code(502).send({ error: message });
   }
+});
+
+// ---------- Поездки, траты, переводы, расчёт ----------
+// База лежит в файле (по умолчанию popolam.db рядом с сервером). Весь SQL — в db.ts.
+const db = openDb(process.env.POPOLAM_DB ?? 'popolam.db');
+
+// создать поездку
+app.post('/api/trips', async (req, reply) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof b.name !== 'string' || !b.name.trim()) {
+    return reply.code(400).send({ error: 'Нужно имя поездки' });
+  }
+  return db.createTrip(b.name, typeof b.baseCurrency === 'string' ? b.baseCurrency : 'USD');
+});
+
+// всё по поездке + расчёт «кто кому сколько»
+app.get('/api/trips/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const bundle = db.getTripBundle(id);
+  if (!bundle) return reply.code(404).send({ error: 'Поездка не найдена' });
+  return bundle;
+});
+
+// сменить валюту поездки (итог пересчитается)
+app.patch('/api/trips/:id', async (req) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof b.baseCurrency === 'string') db.setBaseCurrency(id, b.baseCurrency);
+  return { ok: true };
+});
+
+// добавить участника
+app.post('/api/trips/:id/members', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof b.name !== 'string' || !b.name.trim()) {
+    return reply.code(400).send({ error: 'Нужно имя участника' });
+  }
+  return db.addMember(id, b.name, typeof b.paymentInfo === 'string' ? b.paymentInfo : null);
+});
+
+// добавить трату (single или itemized)
+app.post('/api/trips/:id/expenses', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const e = (req.body ?? {}) as Record<string, any>;
+  if (!e.kind || !e.payerId || !e.currency || !e.date) {
+    return reply.code(400).send({ error: 'Не хватает полей траты (kind, payerId, currency, date)' });
+  }
+  return db.addExpense(id, {
+    kind: e.kind,
+    title: e.title ?? null,
+    currency: e.currency,
+    date: e.date,
+    rate: Number(e.rate ?? 1),
+    payerId: e.payerId,
+    amount: e.amount,
+    splitAmong: e.splitAmong,
+    items: e.items,
+    serviceCharge: e.serviceCharge,
+    tip: e.tip,
+    participantIds: e.participantIds ?? null,
+  });
+});
+
+// удалить трату
+app.delete('/api/expenses/:id', async (req) => {
+  const { id } = req.params as { id: string };
+  db.deleteExpense(id);
+  return { ok: true };
+});
+
+// добавить перевод долга (отдельная сущность, не трата)
+app.post('/api/trips/:id/transfers', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as Record<string, any>;
+  if (!b.fromId || !b.toId || typeof b.amountMinor !== 'number') {
+    return reply.code(400).send({ error: 'Нужны fromId, toId, amountMinor' });
+  }
+  return db.addTransfer(id, b.fromId, b.toId, b.amountMinor, !!b.done);
+});
+
+// отметить перевод «перевёл / не перевёл»
+app.patch('/api/transfers/:id', async (req) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  db.setTransferDone(id, !!b.done);
+  return { ok: true };
 });
 
 app
