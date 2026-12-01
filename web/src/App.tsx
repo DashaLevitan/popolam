@@ -393,23 +393,50 @@ function ManualExpense({ trip, members, onDone, onCancel }: { trip: Trip; member
 // ---------- итог ----------
 function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: () => void; onBack: () => void }) {
   const { settlement, members, progress, trip, transfers } = bundle;
-  const cur = settlement.baseCurrency;
+  const base = settlement.baseCurrency;
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? '?';
+
+  // Валюта отображения: все суммы пересчитываются по курсу. Учёт внутри — в валюте поездки.
+  const [viewCur, setViewCur] = useState(base);
+  const [viewRate, setViewRate] = useState(1); // сколько viewCur за 1 base
+  const [rateNote, setRateNote] = useState<'' | 'loading' | 'failed'>('');
+  useEffect(() => {
+    if (viewCur === base) { setViewRate(1); setRateNote(''); return; }
+    let cancelled = false;
+    setRateNote('loading');
+    api.getRate(base, viewCur, today())
+      .then((r) => { if (!cancelled) { setViewRate(r); setRateNote(''); } })
+      .catch(() => { if (!cancelled) { setRateNote('failed'); setViewCur(base); setViewRate(1); } });
+    return () => { cancelled = true; };
+  }, [viewCur, base]);
+  const fmtV = (baseMinor: number) => formatMinor(Math.round(baseMinor * viewRate), viewCur);
 
   const suggested = settlement.transfers;
   const pct = progress.grossOwedMinor > 0
     ? Math.max(0, Math.min(100, Math.round(((progress.grossOwedMinor - progress.remainingOwedMinor) / progress.grossOwedMinor) * 100)))
     : 100;
 
-  const markFull = (fromId: string, toId: string, amountMinor: number) =>
-    api.addTransfer(trip.id, fromId, toId, amountMinor, true).then(reload);
-  const markPartial = (fromId: string, toId: string, amountMajor: number) =>
-    api.addTransfer(trip.id, fromId, toId, Math.round(amountMajor * 100), true).then(reload);
+  const recordBase = (fromId: string, toId: string, baseMinor: number) =>
+    api.addTransfer(trip.id, fromId, toId, baseMinor, true).then(reload);
   const undo = (id: string) => api.deleteTransfer(id).then(reload);
+  // «Закрыть» у кредитора: записать все переводы, идущие к нему, как сделанные.
+  const closeCreditor = async (memberId: string) => {
+    for (const t of suggested.filter((x) => x.toId === memberId)) {
+      await api.addTransfer(trip.id, t.fromId, t.toId, t.amountMinor, true);
+    }
+    reload();
+  };
 
   return (
     <>
-      <header className="top"><h1>Итог</h1><p className="sub">в {cur}</p></header>
+      <header className="top"><h1>Итог</h1><p className="sub">долги считаются в {base}</p></header>
+
+      <div className="view-cur">
+        <span className="muted small">Показывать суммы в</span>
+        <select value={viewCur} onChange={(e) => setViewCur(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
+        {rateNote === 'loading' && <span className="muted small">курс…</span>}
+        {rateNote === 'failed' && <span className="muted small">курс не нашёлся</span>}
+      </div>
 
       <section className="block">
         <div className="progress-head">
@@ -424,9 +451,10 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
         {suggested.length === 0 && <p className="muted small">Ничего переводить не нужно.</p>}
         <ul className="tr-list2">
           {suggested.map((t) => (
-            <SuggestedRow key={`${t.fromId}-${t.toId}`} fromName={nameOf(t.fromId)} toName={nameOf(t.toId)} amountMinor={t.amountMinor} cur={cur}
-              onFull={() => markFull(t.fromId, t.toId, t.amountMinor)}
-              onPartial={(amt) => markPartial(t.fromId, t.toId, amt)} />
+            <SuggestedRow key={`${t.fromId}-${t.toId}`} fromName={nameOf(t.fromId)} toName={nameOf(t.toId)}
+              amountMinor={t.amountMinor} fmtV={fmtV} viewCur={viewCur} viewRate={viewRate}
+              onFull={() => recordBase(t.fromId, t.toId, t.amountMinor)}
+              onPartialBase={(baseMinor) => recordBase(t.fromId, t.toId, baseMinor)} />
           ))}
         </ul>
       </section>
@@ -438,7 +466,7 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
             {transfers.map((t) => (
               <li key={t.id} className="done-row">
                 <span><span className="done-check">✓</span> {nameOf(t.fromId)} → {nameOf(t.toId)}</span>
-                <span className="done-right">{formatMinor(t.amountMinor, cur)} <button className="linklike small" onClick={() => undo(t.id)}>отменить</button></span>
+                <span className="done-right">{fmtV(t.amountMinor)} <button className="linklike small" onClick={() => undo(t.id)}>отменить</button></span>
               </li>
             ))}
           </ul>
@@ -451,14 +479,20 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
           {settlement.balances.map((b) => (
             <li key={b.memberId} className="bal-row">
               <span>{nameOf(b.memberId)}</span>
-              {b.balanceMinor === 0
-                ? <span className="muted small">в расчёте</span>
-                : b.balanceMinor > 0
-                  ? <span className="bal plus">ему должны {formatMinor(b.balanceMinor, cur)}</span>
-                  : <span className="bal minus">должен {formatMinor(-b.balanceMinor, cur)}</span>}
+              {b.balanceMinor === 0 ? (
+                <span className="muted small">в расчёте</span>
+              ) : b.balanceMinor > 0 ? (
+                <span className="bal-right">
+                  <span className="bal plus">ему должны {fmtV(b.balanceMinor)}</span>
+                  <button className="linklike small" onClick={() => closeCreditor(b.memberId)}>закрыть</button>
+                </span>
+              ) : (
+                <span className="bal minus">должен {fmtV(-b.balanceMinor)}</span>
+              )}
             </li>
           ))}
         </ul>
+        <p className="muted small">«Закрыть» — отметить, что человеку всё вернули (остаток обнулится, копейки догонять не надо).</p>
       </section>
 
       <div className="actions"><button className="secondary" onClick={onBack}>Назад к поездке</button></div>
@@ -466,16 +500,18 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
   );
 }
 
-function SuggestedRow({ fromName, toName, amountMinor, cur, onFull, onPartial }: {
-  fromName: string; toName: string; amountMinor: number; cur: string; onFull: () => void; onPartial: (amt: number) => void;
+function SuggestedRow({ fromName, toName, amountMinor, fmtV, viewCur, viewRate, onFull, onPartialBase }: {
+  fromName: string; toName: string; amountMinor: number; fmtV: (m: number) => string;
+  viewCur: string; viewRate: number; onFull: () => void; onPartialBase: (baseMinor: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState('');
+  const partialBase = () => Math.round((Number(amt) / (viewRate || 1)) * 100); // введено в viewCur → в минор базовой
   return (
     <li className="tr-row2">
       <div className="tr-main">
         <span>{fromName} <span className="arrow">→</span> {toName}</span>
-        <span className="tr-amt">{formatMinor(amountMinor, cur)}</span>
+        <span className="tr-amt">{fmtV(amountMinor)}</span>
       </div>
       {!open ? (
         <button className="mark-btn" onClick={() => setOpen(true)}>Отметить перевод</button>
@@ -483,8 +519,8 @@ function SuggestedRow({ fromName, toName, amountMinor, cur, onFull, onPartial }:
         <div className="mark-box">
           <button className="chip on" onClick={() => { onFull(); setOpen(false); setAmt(''); }}>Перевёл полностью</button>
           <div className="partial">
-            <input inputMode="decimal" placeholder="часть суммы" value={amt} onChange={(e) => setAmt(e.target.value)} />
-            <button disabled={!Number(amt)} onClick={() => { onPartial(Number(amt)); setOpen(false); setAmt(''); }}>Ок</button>
+            <input inputMode="decimal" placeholder={`часть, ${viewCur}`} value={amt} onChange={(e) => setAmt(e.target.value)} />
+            <button disabled={!Number(amt)} onClick={() => { onPartialBase(partialBase()); setOpen(false); setAmt(''); }}>Ок</button>
           </div>
           <button className="linklike small" onClick={() => { setOpen(false); setAmt(''); }}>скрыть</button>
         </div>
