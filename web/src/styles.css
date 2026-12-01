@@ -226,3 +226,9 @@ body {
 /* слова в балансах */
 .bal.plus { color: #1a8f4c; font-weight: 600; }
 .bal.minus { color: #d14343; font-weight: 600; }
+
+/* итог: выбор валюты отображения */
+.view-cur { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
+.view-cur select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+/* итог: правая часть строки баланса (сумма + «закрыть») */
+.bal-right { display: inline-flex; align-items: center; gap: 10px; }
