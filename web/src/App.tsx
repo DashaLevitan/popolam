@@ -423,8 +423,8 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
         <h2>Кто кому переводит</h2>
         {suggested.length === 0 && <p className="muted small">Ничего переводить не нужно.</p>}
         <ul className="tr-list2">
-          {suggested.map((t, i) => (
-            <SuggestedRow key={i} fromName={nameOf(t.fromId)} toName={nameOf(t.toId)} amountMinor={t.amountMinor} cur={cur}
+          {suggested.map((t) => (
+            <SuggestedRow key={`${t.fromId}-${t.toId}`} fromName={nameOf(t.fromId)} toName={nameOf(t.toId)} amountMinor={t.amountMinor} cur={cur}
               onFull={() => markFull(t.fromId, t.toId, t.amountMinor)}
               onPartial={(amt) => markPartial(t.fromId, t.toId, amt)} />
           ))}
@@ -481,12 +481,12 @@ function SuggestedRow({ fromName, toName, amountMinor, cur, onFull, onPartial }:
         <button className="mark-btn" onClick={() => setOpen(true)}>Отметить перевод</button>
       ) : (
         <div className="mark-box">
-          <button className="chip on" onClick={onFull}>Перевёл полностью</button>
+          <button className="chip on" onClick={() => { onFull(); setOpen(false); setAmt(''); }}>Перевёл полностью</button>
           <div className="partial">
             <input inputMode="decimal" placeholder="часть суммы" value={amt} onChange={(e) => setAmt(e.target.value)} />
-            <button disabled={!Number(amt)} onClick={() => onPartial(Number(amt))}>Ок</button>
+            <button disabled={!Number(amt)} onClick={() => { onPartial(Number(amt)); setOpen(false); setAmt(''); }}>Ок</button>
           </div>
-          <button className="linklike small" onClick={() => setOpen(false)}>скрыть</button>
+          <button className="linklike small" onClick={() => { setOpen(false); setAmt(''); }}>скрыть</button>
         </div>
       )}
     </li>
