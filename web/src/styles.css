@@ -187,3 +187,42 @@ body {
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .center { text-align: center; }
+
+/* ---------- список поездок ---------- */
+.trip-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.trip-list li { margin-bottom: 8px; }
+.trip-card { width: 100%; display: flex; justify-content: space-between; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; font: inherit; cursor: pointer; color: var(--text); box-shadow: 0 1px 3px var(--line); }
+.trip-name { font-size: 17px; font-weight: 600; }
+
+/* ---------- авто-курс ---------- */
+.rate-info { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 10px; padding: 8px 12px; }
+
+/* ---------- прогресс погашения ---------- */
+.progress-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; font-weight: 600; }
+.progress-bar { height: 8px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.progress-fill { height: 100%; background: #1a8f4c; border-radius: 6px; transition: width .3s; }
+
+/* ---------- переводы (новый экран итога) ---------- */
+.tr-list2 { list-style: none; margin: 0; padding: 0; }
+.tr-row2 { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.tr-row2:last-child { border-bottom: none; }
+.tr-main { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 16px; }
+.tr-main .tr-amt { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.arrow { color: var(--accent); }
+.mark-btn { margin-top: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); border: none; border-radius: 10px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.mark-box { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mark-box .partial { display: flex; gap: 6px; align-items: center; }
+.mark-box .partial input { width: 110px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--card); color: var(--text); }
+.mark-box .partial button { border: none; background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+.mark-box .partial button:disabled { opacity: .5; }
+
+/* ---------- уже перевели ---------- */
+.done-list { list-style: none; margin: 0; padding: 0; }
+.done-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.done-row:last-child { border-bottom: none; }
+.done-check { color: #1a8f4c; font-weight: 700; }
+.done-right { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+
+/* слова в балансах */
+.bal.plus { color: #1a8f4c; font-weight: 600; }
+.bal.minus { color: #d14343; font-weight: 600; }

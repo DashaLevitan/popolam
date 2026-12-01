@@ -7,6 +7,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { recognizeReceipt } from '../src/lib/receipt/index.js';
 import { makeSandboxClient } from '../scripts/sandbox-client.js';
 import { openDb } from '../src/lib/db.js';
+import { getRate } from '../src/lib/rates.js';
 
 // Node 22 умеет читать .env сам. В dev запускаемся из корня папки, где лежит .env.
 try {
@@ -73,6 +74,24 @@ app.post('/api/recognize', async (req, reply) => {
 // ---------- Поездки, траты, переводы, расчёт ----------
 // База лежит в файле (по умолчанию popolam.db рядом с сервером). Весь SQL — в db.ts.
 const db = openDb(process.env.POPOLAM_DB ?? 'popolam.db');
+
+// список всех поездок (для экрана «Мои поездки»)
+app.get('/api/trips', async () => db.listTrips());
+
+// авто-курс валют на дату (сколько `to` за 1 `from`). 404 → фронт даёт ручной ввод.
+app.get('/api/rate', async (req, reply) => {
+  const q = req.query as Record<string, string>;
+  const from = q.from;
+  const to = q.to;
+  const date = q.date ?? new Date().toISOString().slice(0, 10);
+  if (!from || !to) return reply.code(400).send({ error: 'Нужны from и to' });
+  try {
+    const rate = await getRate(from, to, date);
+    return { from, to, date, rate };
+  } catch (err) {
+    return reply.code(404).send({ error: err instanceof Error ? err.message : 'Курс не найден' });
+  }
+});
 
 // создать поездку
 app.post('/api/trips', async (req, reply) => {
@@ -154,6 +173,13 @@ app.patch('/api/transfers/:id', async (req) => {
   const { id } = req.params as { id: string };
   const b = (req.body ?? {}) as Record<string, unknown>;
   db.setTransferDone(id, !!b.done);
+  return { ok: true };
+});
+
+// удалить (отменить) перевод
+app.delete('/api/transfers/:id', async (req) => {
+  const { id } = req.params as { id: string };
+  db.deleteTransfer(id);
   return { ok: true };
 });
 

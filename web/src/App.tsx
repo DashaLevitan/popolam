@@ -1,68 +1,86 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, formatLarge, formatMinor } from './api';
-import type { TripBundle, Member, Expense, RecognizedReceipt } from './api';
+import type { Trip, TripBundle, Member, Expense, RecognizedReceipt } from './api';
 
 const TRIP_KEY = 'popolam.tripId';
 const CURRENCIES = ['USD', 'USDT', 'RUB', 'EUR', 'IDR', 'RSD', 'TRY', 'AED', 'GBP'];
 const today = () => new Date().toISOString().slice(0, 10);
+const fmtRate = (r: number) => (r >= 0.01 ? Number(r.toPrecision(4)).toString() : Number(r.toPrecision(2)).toString());
 
 export function App() {
   const [tripId, setTripId] = useState<string | null>(() => localStorage.getItem(TRIP_KEY));
   const [bundle, setBundle] = useState<TripBundle | null>(null);
-  const [view, setView] = useState<'home' | 'add' | 'settle'>('home');
+  const [view, setView] = useState<'loading' | 'trips' | 'setup' | 'home' | 'add' | 'settle'>('loading');
 
-  const load = useCallback(async (id: string) => {
+  // Обновить данные поездки БЕЗ смены экрана (после правок — трата, перевод…).
+  const reload = useCallback(async () => {
+    if (!tripId) return;
     try {
-      setBundle(await api.getTrip(id));
+      setBundle(await api.getTrip(tripId));
     } catch {
       localStorage.removeItem(TRIP_KEY);
-      setTripId(null);
       setBundle(null);
+      setTripId(null);
     }
-  }, []);
+  }, [tripId]);
 
+  // Первое открытие поездки → показываем главный экран.
   useEffect(() => {
-    if (tripId) load(tripId);
-  }, [tripId, load]);
-
-  const reload = () => tripId && load(tripId);
-
-  if (!tripId || !bundle) {
-    return (
-      <div className="screen">
-        <Setup
-          onCreated={(id) => {
-            localStorage.setItem(TRIP_KEY, id);
-            setTripId(id);
-            setView('home');
-          }}
-        />
-      </div>
-    );
-  }
-
-  const switchTrip = () => {
-    localStorage.removeItem(TRIP_KEY);
-    setTripId(null);
-    setBundle(null);
-    setView('home');
+    if (!tripId) { setView('trips'); return; }
+    let active = true;
+    api.getTrip(tripId)
+      .then((b) => { if (active) { setBundle(b); setView('home'); } })
+      .catch(() => { localStorage.removeItem(TRIP_KEY); setBundle(null); setTripId(null); });
+    return () => { active = false; };
+  }, [tripId]);
+  const openTrip = (id: string) => {
+    localStorage.setItem(TRIP_KEY, id);
+    setTripId(id);
   };
 
+  let body: ReactNode = null;
+  if (view === 'loading') body = <p className="muted center" style={{ marginTop: 40 }}>Загружаю…</p>;
+  else if (view === 'trips') body = <TripList onOpen={openTrip} onCreate={() => setView('setup')} />;
+  else if (view === 'setup') body = <Setup onCreated={openTrip} onCancel={() => setView('trips')} />;
+  else if (bundle && view === 'home')
+    body = <Home bundle={bundle} reload={reload} onAdd={() => setView('add')} onSettle={() => setView('settle')} onTrips={() => setView('trips')} />;
+  else if (bundle && view === 'add')
+    body = <AddExpense bundle={bundle} onDone={() => { reload(); setView('home'); }} onCancel={() => setView('home')} />;
+  else if (bundle && view === 'settle')
+    body = <Settlement bundle={bundle} reload={reload} onBack={() => setView('home')} />;
+
+  return <div className="screen">{body}</div>;
+}
+
+// ---------- список поездок ----------
+function TripList({ onOpen, onCreate }: { onOpen: (id: string) => void; onCreate: () => void }) {
+  const [trips, setTrips] = useState<Trip[] | null>(null);
+  useEffect(() => { api.listTrips().then(setTrips).catch(() => setTrips([])); }, []);
   return (
-    <div className="screen">
-      {view === 'home' && (
-        <Home bundle={bundle} reload={reload} onAdd={() => setView('add')} onSettle={() => setView('settle')} onSwitch={switchTrip} />
-      )}
-      {view === 'add' && (
-        <AddExpense bundle={bundle} onDone={() => { reload(); setView('home'); }} onCancel={() => setView('home')} />
-      )}
-      {view === 'settle' && <Settlement bundle={bundle} onBack={() => setView('home')} />}
-    </div>
+    <>
+      <header className="top">
+        <h1>Мои поездки</h1>
+        <p className="sub">Хранятся на этом устройстве</p>
+      </header>
+      {trips === null && <p className="muted small">Загружаю…</p>}
+      {trips && trips.length === 0 && <p className="muted small">Поездок пока нет — создай первую.</p>}
+      <ul className="trip-list">
+        {trips?.map((t) => (
+          <li key={t.id}>
+            <button className="trip-card" onClick={() => onOpen(t.id)}>
+              <span className="trip-name">{t.name}</span>
+              <span className="muted small">{t.baseCurrency}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="actions"><button className="primary" onClick={onCreate}>+ Новая поездка</button></div>
+    </>
   );
 }
 
 // ---------- создание поездки ----------
-function Setup({ onCreated }: { onCreated: (tripId: string) => void }) {
+function Setup({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [cur, setCur] = useState('USD');
   const [busy, setBusy] = useState(false);
@@ -78,28 +96,20 @@ function Setup({ onCreated }: { onCreated: (tripId: string) => void }) {
   };
   return (
     <>
-      <header className="top">
-        <h1>Новая поездка</h1>
-        <p className="sub">Создай поездку и добавь участников</p>
-      </header>
-      <label className="field">
-        <span>Название</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Бали, ноябрь" />
-      </label>
-      <label className="field">
-        <span>Валюта итога</span>
-        <select value={cur} onChange={(e) => setCur(e.target.value)}>
-          {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
-        </select>
-      </label>
-      <button className="primary" disabled={busy || !name.trim()} onClick={create}>Создать поездку</button>
+      <header className="top"><h1>Новая поездка</h1><p className="sub">Создай поездку и добавь участников</p></header>
+      <label className="field"><span>Название</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Бали, ноябрь" /></label>
+      <label className="field"><span>Валюта итога</span><select value={cur} onChange={(e) => setCur(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <div className="actions">
+        <button className="primary" disabled={busy || !name.trim()} onClick={create}>Создать поездку</button>
+        <button className="link" onClick={onCancel}>Назад к поездкам</button>
+      </div>
     </>
   );
 }
 
 // ---------- главный экран поездки ----------
-function Home({ bundle, reload, onAdd, onSettle, onSwitch }: {
-  bundle: TripBundle; reload: () => void; onAdd: () => void; onSettle: () => void; onSwitch: () => void;
+function Home({ bundle, reload, onAdd, onSettle, onTrips }: {
+  bundle: TripBundle; reload: () => void; onAdd: () => void; onSettle: () => void; onTrips: () => void;
 }) {
   const { trip, members, expenses } = bundle;
   const [newName, setNewName] = useState('');
@@ -111,15 +121,13 @@ function Home({ bundle, reload, onAdd, onSettle, onSwitch }: {
     reload();
   };
   const expenseTotal = (e: Expense) =>
-    e.kind === 'single'
-      ? e.amount ?? 0
-      : (e.items ?? []).reduce((s, i) => s + i.amount, 0) + (e.serviceCharge ?? 0) + (e.tip ?? 0);
+    e.kind === 'single' ? e.amount ?? 0 : (e.items ?? []).reduce((s, i) => s + i.amount, 0) + (e.serviceCharge ?? 0) + (e.tip ?? 0);
 
   return (
     <>
       <header className="top">
         <h1>{trip.name}</h1>
-        <p className="sub">Итог в {trip.baseCurrency} · <button className="linklike" onClick={onSwitch}>другая поездка</button></p>
+        <p className="sub">Итог в {trip.baseCurrency} · <button className="linklike" onClick={onTrips}>другая поездка</button></p>
       </header>
 
       <section className="block">
@@ -160,22 +168,56 @@ function Home({ bundle, reload, onAdd, onSettle, onSwitch }: {
 }
 
 // ---------- чипсы выбора участников ----------
-function MemberChips({ members, selected, onToggle }: {
-  members: Member[]; selected: Set<string>; onToggle: (id: string) => void;
-}) {
+function MemberChips({ members, selected, onToggle }: { members: Member[]; selected: Set<string>; onToggle: (id: string) => void }) {
   return (
     <div className="chips">
       {members.map((m) => (
-        <button key={m.id} type="button" className={'chip' + (selected.has(m.id) ? ' on' : '')} onClick={() => onToggle(m.id)}>
-          {m.name}
-        </button>
+        <button key={m.id} type="button" className={'chip' + (selected.has(m.id) ? ' on' : '')} onClick={() => onToggle(m.id)}>{m.name}</button>
       ))}
     </div>
   );
 }
 
+// ---------- авто-курс ----------
+function RateControl({ currency, base, date, rate, setRate }: { currency: string; base: string; date: string; rate: number; setRate: (n: number) => void }) {
+  const [status, setStatus] = useState<'idle' | 'loading' | 'auto' | 'failed'>('idle');
+  const [manual, setManual] = useState(false);
+
+  useEffect(() => {
+    if (currency === base) return;
+    let cancelled = false;
+    setStatus('loading');
+    setManual(false);
+    api.getRate(currency, base, date)
+      .then((r) => { if (!cancelled) { setRate(r); setStatus('auto'); } })
+      .catch(() => { if (!cancelled) { setStatus('failed'); setManual(true); } });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currency, base, date]);
+
+  if (currency === base) return null;
+
+  return (
+    <div className="field">
+      {status === 'loading' && <span className="muted small">Узнаю курс {currency}…</span>}
+      {status === 'auto' && !manual && (
+        <div className="rate-info">
+          <span className="small">Курс на {date}: 1 {currency} ≈ {fmtRate(rate)} {base}</span>
+          <button className="linklike small" onClick={() => setManual(true)}>поправить</button>
+        </div>
+      )}
+      {(manual || status === 'failed') && (
+        <>
+          <span className="small muted">{status === 'failed' ? `Не удалось узнать курс — впиши вручную: 1 ${currency} = ? ${base}` : `Курс вручную: 1 ${currency} = ? ${base}`}</span>
+          <input inputMode="decimal" value={rate} onChange={(e) => setRate(Number(e.target.value) || 0)} />
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---------- добавление траты ----------
-function AddExpense({ bundle, onDone, onCancel }: { bundle: TripBundle; onDone: () => void; onCancel: () => void; }) {
+function AddExpense({ bundle, onDone, onCancel }: { bundle: TripBundle; onDone: () => void; onCancel: () => void }) {
   const { trip, members } = bundle;
   const [mode, setMode] = useState<'choose' | 'photo' | 'manual'>('choose');
 
@@ -201,27 +243,15 @@ function AddExpense({ bundle, onDone, onCancel }: { bundle: TripBundle; onDone: 
     : <ManualExpense trip={trip} members={members} onDone={onDone} onCancel={() => setMode('choose')} />;
 }
 
-// курс-поле (показываем только если валюта траты отличается от валюты поездки)
-function RateField({ currency, base, rate, setRate }: { currency: string; base: string; rate: number; setRate: (n: number) => void; }) {
-  if (currency === base) return null;
-  return (
-    <label className="field">
-      <span>Курс: 1 {currency} = ? {base}</span>
-      <input type="number" step="any" value={rate} onChange={(e) => setRate(Number(e.target.value) || 0)} />
-    </label>
-  );
-}
-
-function PhotoExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['trip']; members: Member[]; onDone: () => void; onCancel: () => void; }) {
+function PhotoExpense({ trip, members, onDone, onCancel }: { trip: Trip; members: Member[]; onDone: () => void; onCancel: () => void }) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [error, setError] = useState('');
   const [rec, setRec] = useState<RecognizedReceipt | null>(null);
-  const [owners, setOwners] = useState<Set<string>[]>([]); // владельцы по каждой позиции
+  const [owners, setOwners] = useState<Set<string>[]>([]);
   const [payerId, setPayerId] = useState(members[0]?.id ?? '');
   const [rate, setRate] = useState(1);
   const [date, setDate] = useState(today());
   const [saving, setSaving] = useState(false);
-
   const currency = rec?.currency || trip.baseCurrency;
 
   const onPick = async (files: FileList | null) => {
@@ -239,29 +269,24 @@ function PhotoExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['t
     }
   };
 
-  const toggle = (itemIdx: number, memberId: string) => {
+  const toggle = (idx: number, mid: string) =>
     setOwners((prev) => prev.map((s, i) => {
-      if (i !== itemIdx) return s;
+      if (i !== idx) return s;
       const n = new Set(s);
-      n.has(memberId) ? n.delete(memberId) : n.add(memberId);
+      n.has(mid) ? n.delete(mid) : n.add(mid);
       return n;
     }));
-  };
 
   const save = async () => {
     if (!rec) return;
     setSaving(true);
     try {
       await api.addExpense(trip.id, {
-        kind: 'itemized',
-        title: 'Чек',
-        currency,
-        date,
+        kind: 'itemized', title: 'Чек', currency, date,
         rate: currency === trip.baseCurrency ? 1 : rate,
         payerId,
         items: rec.items.map((it, i) => ({ name: it.name, amount: it.amount, ownerIds: [...owners[i]] })),
-        serviceCharge: rec.serviceCharge,
-        tip: rec.tip,
+        serviceCharge: rec.serviceCharge, tip: rec.tip,
       });
       onDone();
     } finally {
@@ -269,7 +294,7 @@ function PhotoExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['t
     }
   };
 
-  if (status === 'idle' || status === 'loading' || status === 'error') {
+  if (status !== 'ready') {
     return (
       <>
         <header className="top"><h1>Чек по фото</h1></header>
@@ -283,19 +308,15 @@ function PhotoExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['t
     );
   }
 
-  // status === 'ready'
   return (
     <>
       <header className="top"><h1>Разложить по людям</h1><p className="sub">Отметь, кто что ел</p></header>
       {rec!.needsReview && <div className="banner warn">Проверь суммы — распознавание не до конца уверено.</div>}
 
-      <label className="field">
-        <span>Кто платил</span>
-        <select value={payerId} onChange={(e) => setPayerId(e.target.value)}>
-          {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
+      <label className="field"><span>Кто платил</span>
+        <select value={payerId} onChange={(e) => setPayerId(e.target.value)}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
       </label>
-      <RateField currency={currency} base={trip.baseCurrency} rate={rate} setRate={setRate} />
+      <RateControl currency={currency} base={trip.baseCurrency} date={date} rate={rate} setRate={setRate} />
 
       <ul className="assign-list">
         {rec!.items.map((it, i) => (
@@ -322,7 +343,7 @@ function PhotoExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['t
   );
 }
 
-function ManualExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['trip']; members: Member[]; onDone: () => void; onCancel: () => void; }) {
+function ManualExpense({ trip, members, onDone, onCancel }: { trip: Trip; members: Member[]; onDone: () => void; onCancel: () => void }) {
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(trip.baseCurrency);
@@ -354,10 +375,10 @@ function ManualExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['
       <header className="top"><h1>Трата вручную</h1></header>
       <label className="field"><span>Название (необязательно)</span><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Такси в аэропорт" /></label>
       <div className="field-row">
-        <label className="field"><span>Сумма</span><input type="number" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" /></label>
+        <label className="field"><span>Сумма</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" /></label>
         <label className="field"><span>Валюта</span><select value={currency} onChange={(e) => setCurrency(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       </div>
-      <RateField currency={currency} base={trip.baseCurrency} rate={rate} setRate={setRate} />
+      <RateControl currency={currency} base={trip.baseCurrency} date={date} rate={rate} setRate={setRate} />
       <label className="field"><span>Кто платил</span><select value={payerId} onChange={(e) => setPayerId(e.target.value)}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       <label className="field"><span>Дата</span><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
       <div className="field"><span>На кого делим</span><MemberChips members={members} selected={among} onToggle={toggle} /></div>
@@ -370,37 +391,71 @@ function ManualExpense({ trip, members, onDone, onCancel }: { trip: TripBundle['
 }
 
 // ---------- итог ----------
-function Settlement({ bundle, onBack }: { bundle: TripBundle; onBack: () => void; }) {
-  const { settlement, members } = bundle;
+function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: () => void; onBack: () => void }) {
+  const { settlement, members, progress, trip, transfers } = bundle;
   const cur = settlement.baseCurrency;
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? '?';
+
+  const suggested = settlement.transfers;
+  const pct = progress.grossOwedMinor > 0
+    ? Math.max(0, Math.min(100, Math.round(((progress.grossOwedMinor - progress.remainingOwedMinor) / progress.grossOwedMinor) * 100)))
+    : 100;
+
+  const markFull = (fromId: string, toId: string, amountMinor: number) =>
+    api.addTransfer(trip.id, fromId, toId, amountMinor, true).then(reload);
+  const markPartial = (fromId: string, toId: string, amountMajor: number) =>
+    api.addTransfer(trip.id, fromId, toId, Math.round(amountMajor * 100), true).then(reload);
+  const undo = (id: string) => api.deleteTransfer(id).then(reload);
+
   return (
     <>
-      <header className="top"><h1>Кто кому должен</h1><p className="sub">Итог в {cur}</p></header>
+      <header className="top"><h1>Итог</h1><p className="sub">в {cur}</p></header>
 
       <section className="block">
-        <h2>Балансы</h2>
+        <div className="progress-head">
+          <span>{suggested.length === 0 ? 'Все долги закрыты 🎉' : `Погашено ${pct}%`}</span>
+          {suggested.length > 0 && <span className="muted small">осталось переводов: {suggested.length}</span>}
+        </div>
+        <div className="progress-bar"><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
+      </section>
+
+      <section className="block">
+        <h2>Кто кому переводит</h2>
+        {suggested.length === 0 && <p className="muted small">Ничего переводить не нужно.</p>}
+        <ul className="tr-list2">
+          {suggested.map((t, i) => (
+            <SuggestedRow key={i} fromName={nameOf(t.fromId)} toName={nameOf(t.toId)} amountMinor={t.amountMinor} cur={cur}
+              onFull={() => markFull(t.fromId, t.toId, t.amountMinor)}
+              onPartial={(amt) => markPartial(t.fromId, t.toId, amt)} />
+          ))}
+        </ul>
+      </section>
+
+      {transfers.length > 0 && (
+        <section className="block">
+          <h2>Уже перевели</h2>
+          <ul className="done-list">
+            {transfers.map((t) => (
+              <li key={t.id} className="done-row">
+                <span><span className="done-check">✓</span> {nameOf(t.fromId)} → {nameOf(t.toId)}</span>
+                <span className="done-right">{formatMinor(t.amountMinor, cur)} <button className="linklike small" onClick={() => undo(t.id)}>отменить</button></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="block">
+        <h2>Итоги по людям</h2>
         <ul className="bal-list">
           {settlement.balances.map((b) => (
             <li key={b.memberId} className="bal-row">
               <span>{nameOf(b.memberId)}</span>
-              <span className={'bal ' + (b.balanceMinor > 0 ? 'plus' : b.balanceMinor < 0 ? 'minus' : '')}>
-                {b.balanceMinor > 0 ? '+' : ''}{formatMinor(b.balanceMinor, cur)}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="muted small">«+» — участнику должны, «−» — должен он.</p>
-      </section>
-
-      <section className="block">
-        <h2>Переводы · {settlement.transfers.length}</h2>
-        {settlement.transfers.length === 0 && <p className="muted">Все в расчёте 🎉</p>}
-        <ul className="tr-list">
-          {settlement.transfers.map((t, i) => (
-            <li key={i} className="tr-row">
-              <span>{nameOf(t.fromId)} <span className="arrow">→</span> {nameOf(t.toId)}</span>
-              <span className="tr-amt">{formatMinor(t.amountMinor, cur)}</span>
+              {b.balanceMinor === 0
+                ? <span className="muted small">в расчёте</span>
+                : b.balanceMinor > 0
+                  ? <span className="bal plus">ему должны {formatMinor(b.balanceMinor, cur)}</span>
+                  : <span className="bal minus">должен {formatMinor(-b.balanceMinor, cur)}</span>}
             </li>
           ))}
         </ul>
@@ -408,5 +463,32 @@ function Settlement({ bundle, onBack }: { bundle: TripBundle; onBack: () => void
 
       <div className="actions"><button className="secondary" onClick={onBack}>Назад к поездке</button></div>
     </>
+  );
+}
+
+function SuggestedRow({ fromName, toName, amountMinor, cur, onFull, onPartial }: {
+  fromName: string; toName: string; amountMinor: number; cur: string; onFull: () => void; onPartial: (amt: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [amt, setAmt] = useState('');
+  return (
+    <li className="tr-row2">
+      <div className="tr-main">
+        <span>{fromName} <span className="arrow">→</span> {toName}</span>
+        <span className="tr-amt">{formatMinor(amountMinor, cur)}</span>
+      </div>
+      {!open ? (
+        <button className="mark-btn" onClick={() => setOpen(true)}>Отметить перевод</button>
+      ) : (
+        <div className="mark-box">
+          <button className="chip on" onClick={onFull}>Перевёл полностью</button>
+          <div className="partial">
+            <input inputMode="decimal" placeholder="часть суммы" value={amt} onChange={(e) => setAmt(e.target.value)} />
+            <button disabled={!Number(amt)} onClick={() => onPartial(Number(amt))}>Ок</button>
+          </div>
+          <button className="linklike small" onClick={() => setOpen(false)}>скрыть</button>
+        </div>
+      )}
+    </li>
   );
 }

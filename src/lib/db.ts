@@ -85,12 +85,21 @@ function rowToTransfer(r: Row): Transfer {
   };
 }
 
+export interface TripProgress {
+  /** Сколько всего было должно (до переводов), в минорных единицах. */
+  grossOwedMinor: number;
+  /** Сколько осталось закрыть сейчас. */
+  remainingOwedMinor: number;
+}
+
 export interface TripBundle {
   trip: Trip;
   members: Member[];
   expenses: Expense[];
   transfers: Transfer[];
   settlement: Settlement;
+  /** Прогресс погашения долгов (для полоски «погашено X%»). */
+  progress: TripProgress;
 }
 
 export function openDb(file = 'popolam.db') {
@@ -118,6 +127,12 @@ export function openDb(file = 'popolam.db') {
       const r = db.prepare('SELECT * FROM trips WHERE id=?').get(id) as Row | undefined;
       if (!r) return null;
       return { id: r.id as string, name: r.name as string, baseCurrency: r.base_currency as string, createdAt: r.created_at as string };
+    },
+
+    listTrips(): Trip[] {
+      return (db.prepare('SELECT * FROM trips ORDER BY created_at DESC').all() as Row[]).map((r) => ({
+        id: r.id as string, name: r.name as string, baseCurrency: r.base_currency as string, createdAt: r.created_at as string,
+      }));
     },
 
     setBaseCurrency(tripId: string, baseCurrency: string): void {
@@ -178,6 +193,10 @@ export function openDb(file = 'popolam.db') {
       db.prepare('UPDATE transfers SET done=? WHERE id=?').run(done ? 1 : 0, id);
     },
 
+    deleteTransfer(id: string): void {
+      db.prepare('DELETE FROM transfers WHERE id=?').run(id);
+    },
+
     listTransfers(tripId: string): Transfer[] {
       return (db.prepare('SELECT * FROM transfers WHERE trip_id=? ORDER BY rowid').all(tripId) as Row[]).map(rowToTransfer);
     },
@@ -190,7 +209,17 @@ export function openDb(file = 'popolam.db') {
       const expenses = this.listExpenses(tripId);
       const transfers = this.listTransfers(tripId);
       const settlement = settle(trip.baseCurrency, members, expenses, transfers);
-      return { trip, members, expenses, transfers, settlement };
+
+      // Прогресс погашения: сколько было должно до переводов vs сколько осталось.
+      const sumPositive = (bals: { balanceMinor: number }[]) =>
+        bals.reduce((s, b) => s + (b.balanceMinor > 0 ? b.balanceMinor : 0), 0);
+      const gross = settle(trip.baseCurrency, members, expenses, []);
+      const progress: TripProgress = {
+        grossOwedMinor: sumPositive(gross.balances),
+        remainingOwedMinor: sumPositive(settlement.balances),
+      };
+
+      return { trip, members, expenses, transfers, settlement, progress };
     },
   };
 }

@@ -3,12 +3,18 @@ import type { Trip, Member, Expense, Transfer, Settlement } from '../../src/lib/
 
 export type { Trip, Member, Expense, Transfer, Settlement };
 
+export interface TripProgress {
+  grossOwedMinor: number;
+  remainingOwedMinor: number;
+}
+
 export interface TripBundle {
   trip: Trip;
   members: Member[];
   expenses: Expense[];
   transfers: Transfer[];
   settlement: Settlement;
+  progress: TripProgress;
 }
 
 async function j<T>(r: Response): Promise<T> {
@@ -27,7 +33,15 @@ export const api = {
   createTrip: (name: string, baseCurrency: string) =>
     post<Trip>('/api/trips', { name, baseCurrency }),
 
+  listTrips: () => fetch('/api/trips').then(j<Trip[]>),
+
   getTrip: (id: string) => fetch(`/api/trips/${id}`).then(j<TripBundle>),
+
+  /** Авто-курс: сколько `to` за 1 `from` на дату. Бросает, если источник недоступен. */
+  getRate: (from: string, to: string, date: string) =>
+    fetch(`/api/rate?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${date}`)
+      .then(j<{ rate: number }>)
+      .then((r) => r.rate),
 
   setBaseCurrency: (tripId: string, baseCurrency: string) =>
     patch<{ ok: true }>(`/api/trips/${tripId}`, { baseCurrency }),
@@ -43,6 +57,9 @@ export const api = {
 
   addTransfer: (tripId: string, fromId: string, toId: string, amountMinor: number, done = false) =>
     post<Transfer>(`/api/trips/${tripId}/transfers`, { fromId, toId, amountMinor, done }),
+
+  deleteTransfer: (id: string) =>
+    fetch(`/api/transfers/${id}`, { method: 'DELETE' }).then(j<{ ok: true }>),
 
   // Распознавание чека: отправляем фото как multipart, получаем позиции + флаги сверки.
   recognize: (files: File[]) => {
