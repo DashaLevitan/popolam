@@ -396,8 +396,12 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
   const base = settlement.baseCurrency;
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? '?';
 
-  // Валюта отображения: все суммы пересчитываются по курсу. Учёт внутри — в валюте поездки.
-  const [viewCur, setViewCur] = useState(base);
+  // Валюта отображения: у каждого своя на своём телефоне (помним выбор). Учёт внутри — в валюте поездки.
+  const [viewCur, setViewCur] = useState<string>(() => {
+    const saved = localStorage.getItem('popolam.viewCur');
+    return saved && CURRENCIES.includes(saved) ? saved : base;
+  });
+  const pickCur = (c: string) => { setViewCur(c); localStorage.setItem('popolam.viewCur', c); };
   const [viewRate, setViewRate] = useState(1); // сколько viewCur за 1 base
   const [rateNote, setRateNote] = useState<'' | 'loading' | 'failed'>('');
   useEffect(() => {
@@ -433,7 +437,7 @@ function Settlement({ bundle, reload, onBack }: { bundle: TripBundle; reload: ()
 
       <div className="view-cur">
         <span className="muted small">Показывать суммы в</span>
-        <select value={viewCur} onChange={(e) => setViewCur(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
+        <select value={viewCur} onChange={(e) => pickCur(e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
         {rateNote === 'loading' && <span className="muted small">курс…</span>}
         {rateNote === 'failed' && <span className="muted small">курс не нашёлся</span>}
       </div>
