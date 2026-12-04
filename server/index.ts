@@ -8,6 +8,7 @@ import { recognizeReceipt } from '../src/lib/receipt/index.js';
 import { makeSandboxClient } from '../scripts/sandbox-client.js';
 import { openDb } from '../src/lib/db.js';
 import { getRate } from '../src/lib/rates.js';
+import { verifyInitData } from '../src/lib/telegram.js';
 
 // Node 22 умеет читать .env сам. В dev запускаемся из корня папки, где лежит .env.
 try {
@@ -75,6 +76,10 @@ app.post('/api/recognize', async (req, reply) => {
 // База лежит в файле (по умолчанию popolam.db рядом с сервером). Весь SQL — в db.ts.
 const db = openDb(process.env.POPOLAM_DB ?? 'popolam.db');
 
+// Токен бота нужен только для проверки подписи Telegram (кто открыл Mini App).
+// Пока не задан — «вступление по Telegram» выключено, участников добавляют именем.
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? '';
+
 // список всех поездок (для экрана «Мои поездки»)
 app.get('/api/trips', async () => db.listTrips());
 
@@ -126,6 +131,23 @@ app.post('/api/trips/:id/members', async (req, reply) => {
     return reply.code(400).send({ error: 'Нужно имя участника' });
   }
   return db.addMember(id, b.name, typeof b.paymentInfo === 'string' ? b.paymentInfo : null);
+});
+
+// Вступить в поездку как Telegram-пользователь (идемпотентно).
+// initData приходит в заголовке X-Telegram-Init-Data (строка Telegram.WebApp.initData).
+// Проверяем подпись токеном бота → добавляем/находим участника по Telegram-аккаунту.
+app.post('/api/trips/:id/join', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!db.getTrip(id)) return reply.code(404).send({ error: 'Поездка не найдена' });
+  if (!BOT_TOKEN) return reply.code(501).send({ error: 'Вступление по Telegram не настроено (нет токена бота)' });
+
+  const initData = (req.headers['x-telegram-init-data'] as string) ?? '';
+  const res = verifyInitData(initData, BOT_TOKEN);
+  if (!res.ok || !res.user) {
+    return reply.code(401).send({ error: `Не удалось подтвердить Telegram: ${res.reason ?? 'нет пользователя'}` });
+  }
+  const member = db.ensureTelegramMember(id, res.user);
+  return { member, me: member.id };
 });
 
 // добавить трату (single или itemized)

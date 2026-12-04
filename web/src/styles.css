@@ -232,3 +232,7 @@ body {
 .view-cur select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
 /* итог: правая часть строки баланса (сумма + «закрыть») */
 .bal-right { display: inline-flex; align-items: center; gap: 10px; }
+
+/* кнопка приглашения из Telegram */
+.invite-btn { width: 100%; margin-top: 10px; padding: 11px; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 10px; font: inherit; cursor: pointer; }
+.invite-btn:active { background: color-mix(in srgb, var(--accent) 12%, transparent); }

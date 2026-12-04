@@ -19,6 +19,9 @@ export interface Member {
   name: string;
   /** Лёгкие реквизиты (СБП / банк / USDT-адрес) — одно поле, MVP. */
   paymentInfo?: string | null;
+  /** Привязка к Telegram-аккаунту (если участник пришёл по ссылке/открыл в Telegram). */
+  tgUserId?: string | null;
+  tgUsername?: string | null;
 }
 
 export type ExpenseKind = 'single' | 'itemized';

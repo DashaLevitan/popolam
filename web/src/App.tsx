@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, formatLarge, formatMinor } from './api';
 import type { Trip, TripBundle, Member, Expense, RecognizedReceipt } from './api';
+import { tg, inTelegram, tgStartParam, shareTripInvite } from './tg';
 
 const TRIP_KEY = 'popolam.tripId';
 const CURRENCIES = ['USD', 'USDT', 'RUB', 'EUR', 'IDR', 'RSD', 'TRY', 'AED', 'GBP'];
@@ -24,13 +25,30 @@ export function App() {
     }
   }, [tripId]);
 
-  // Первое открытие поездки → показываем главный экран.
+  // Старт в Telegram: сообщаем SDK, что готовы, разворачиваем окно и ловим ссылку-приглашение
+  // (t.me/bot?startapp=<tripId>) — она открывает сразу нужную поездку.
+  useEffect(() => {
+    const w = tg();
+    w?.ready();
+    w?.expand();
+    const sp = tgStartParam();
+    if (sp) { localStorage.setItem(TRIP_KEY, sp); setTripId(sp); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Открытие поездки → (в Telegram) вступаем как свой аккаунт, затем грузим и показываем главный.
   useEffect(() => {
     if (!tripId) { setView('trips'); return; }
     let active = true;
-    api.getTrip(tripId)
-      .then((b) => { if (active) { setBundle(b); setView('home'); } })
-      .catch(() => { localStorage.removeItem(TRIP_KEY); setBundle(null); setTripId(null); });
+    (async () => {
+      if (inTelegram()) { try { await api.joinTrip(tripId); } catch { /* нет токена/не в Telegram — ок, добавятся именем */ } }
+      try {
+        const b = await api.getTrip(tripId);
+        if (active) { setBundle(b); setView('home'); }
+      } catch {
+        localStorage.removeItem(TRIP_KEY); setBundle(null); setTripId(null);
+      }
+    })();
     return () => { active = false; };
   }, [tripId]);
   const openTrip = (id: string) => {
@@ -140,6 +158,11 @@ function Home({ bundle, reload, onAdd, onSettle, onTrips }: {
           <input value={newName} placeholder="Имя участника" onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addMember()} />
           <button onClick={addMember} disabled={!newName.trim()}>Добавить</button>
         </div>
+        {inTelegram() && (
+          <button className="invite-btn" onClick={() => shareTripInvite(trip.id, trip.name)}>
+            🔗 Пригласить из Telegram
+          </button>
+        )}
       </section>
 
       <section className="block">

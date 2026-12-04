@@ -108,6 +108,14 @@ export function openDb(file = 'popolam.db') {
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
 
+  // Лёгкие миграции: доливаем новые колонки, если база создана старой версией.
+  const ensureColumn = (table: string, col: string, decl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+  };
+  ensureColumn('members', 'tg_user_id', 'TEXT');
+  ensureColumn('members', 'tg_username', 'TEXT');
+
   const nowIso = () => new Date().toISOString();
 
   return {
@@ -140,10 +148,16 @@ export function openDb(file = 'popolam.db') {
     },
 
     // --- участники ---
-    addMember(tripId: string, name: string, paymentInfo: string | null = null): Member {
-      const m: Member = { id: randomUUID(), tripId, name, paymentInfo };
-      db.prepare('INSERT INTO members (id,trip_id,name,payment_info) VALUES (?,?,?,?)').run(
-        m.id, m.tripId, m.name, m.paymentInfo,
+    addMember(
+      tripId: string,
+      name: string,
+      paymentInfo: string | null = null,
+      tgUserId: string | null = null,
+      tgUsername: string | null = null,
+    ): Member {
+      const m: Member = { id: randomUUID(), tripId, name, paymentInfo, tgUserId, tgUsername };
+      db.prepare('INSERT INTO members (id,trip_id,name,payment_info,tg_user_id,tg_username) VALUES (?,?,?,?,?,?)').run(
+        m.id, m.tripId, m.name, m.paymentInfo, m.tgUserId, m.tgUsername,
       );
       return m;
     },
@@ -151,7 +165,37 @@ export function openDb(file = 'popolam.db') {
     listMembers(tripId: string): Member[] {
       return (db.prepare('SELECT * FROM members WHERE trip_id=? ORDER BY rowid').all(tripId) as Row[]).map((r) => ({
         id: r.id as string, tripId: r.trip_id as string, name: r.name as string, paymentInfo: (r.payment_info as string) ?? null,
+        tgUserId: (r.tg_user_id as string) ?? null, tgUsername: (r.tg_username as string) ?? null,
       }));
+    },
+
+    findMemberByTg(tripId: string, tgUserId: string): Member | null {
+      const r = db.prepare('SELECT * FROM members WHERE trip_id=? AND tg_user_id=?').get(tripId, tgUserId) as Row | undefined;
+      if (!r) return null;
+      return {
+        id: r.id as string, tripId: r.trip_id as string, name: r.name as string, paymentInfo: (r.payment_info as string) ?? null,
+        tgUserId: (r.tg_user_id as string) ?? null, tgUsername: (r.tg_username as string) ?? null,
+      };
+    },
+
+    /** Убедиться, что для этого Telegram-пользователя есть участник в поездке (идемпотентно). */
+    ensureTelegramMember(
+      tripId: string,
+      tg: { id: string | number; first_name?: string; last_name?: string; username?: string },
+    ): Member {
+      const tgId = String(tg.id);
+      const existing = this.findMemberByTg(tripId, tgId);
+      if (existing) {
+        // Освежаем имя/username, если в Telegram поменялись.
+        const name = [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || existing.name;
+        if (name !== existing.name || (tg.username ?? null) !== existing.tgUsername) {
+          db.prepare('UPDATE members SET name=?, tg_username=? WHERE id=?').run(name, tg.username ?? null, existing.id);
+          return { ...existing, name, tgUsername: tg.username ?? null };
+        }
+        return existing;
+      }
+      const name = [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'Без имени';
+      return this.addMember(tripId, name, null, tgId, tg.username ?? null);
     },
 
     // --- траты ---

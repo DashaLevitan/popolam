@@ -1,5 +1,6 @@
 // Тонкий клиент к серверному API. Фронт не знает про базу — только HTTP+JSON.
 import type { Trip, Member, Expense, Transfer, Settlement } from '../../src/lib/core/types';
+import { tgInitData } from './tg';
 
 export type { Trip, Member, Expense, Transfer, Settlement };
 
@@ -23,24 +24,33 @@ async function j<T>(r: Response): Promise<T> {
   return data as T;
 }
 
-const JSON_HEADERS = { 'content-type': 'application/json' };
+// Заголовки каждого запроса: JSON + подписанные данные Telegram (если открыто в Telegram).
+// Вне Telegram initData пустой — заголовок не добавляем, сервер работает как обычно.
+function headers(json = true): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (json) h['content-type'] = 'application/json';
+  const init = tgInitData();
+  if (init) h['x-telegram-init-data'] = init;
+  return h;
+}
+const get = <T>(url: string) => fetch(url, { headers: headers(false) }).then(j<T>);
+const del = <T>(url: string) => fetch(url, { method: 'DELETE', headers: headers(false) }).then(j<T>);
 const post = <T>(url: string, body: unknown) =>
-  fetch(url, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }).then(j<T>);
+  fetch(url, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).then(j<T>);
 const patch = <T>(url: string, body: unknown) =>
-  fetch(url, { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(body) }).then(j<T>);
+  fetch(url, { method: 'PATCH', headers: headers(), body: JSON.stringify(body) }).then(j<T>);
 
 export const api = {
   createTrip: (name: string, baseCurrency: string) =>
     post<Trip>('/api/trips', { name, baseCurrency }),
 
-  listTrips: () => fetch('/api/trips').then(j<Trip[]>),
+  listTrips: () => get<Trip[]>('/api/trips'),
 
-  getTrip: (id: string) => fetch(`/api/trips/${id}`).then(j<TripBundle>),
+  getTrip: (id: string) => get<TripBundle>(`/api/trips/${id}`),
 
   /** Авто-курс: сколько `to` за 1 `from` на дату. Бросает, если источник недоступен. */
   getRate: (from: string, to: string, date: string) =>
-    fetch(`/api/rate?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${date}`)
-      .then(j<{ rate: number }>)
+    get<{ rate: number }>(`/api/rate?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${date}`)
       .then((r) => r.rate),
 
   setBaseCurrency: (tripId: string, baseCurrency: string) =>
@@ -49,23 +59,26 @@ export const api = {
   addMember: (tripId: string, name: string) =>
     post<Member>(`/api/trips/${tripId}/members`, { name }),
 
+  /** Вступить в поездку как Telegram-пользователь (идемпотентно). Нужен запуск в Telegram. */
+  joinTrip: (tripId: string) =>
+    post<{ member: Member; me: string }>(`/api/trips/${tripId}/join`, {}),
+
   addExpense: (tripId: string, expense: Omit<Expense, 'id' | 'tripId' | 'createdAt'>) =>
     post<Expense>(`/api/trips/${tripId}/expenses`, expense),
 
-  deleteExpense: (id: string) =>
-    fetch(`/api/expenses/${id}`, { method: 'DELETE' }).then(j<{ ok: true }>),
+  deleteExpense: (id: string) => del<{ ok: true }>(`/api/expenses/${id}`),
 
   addTransfer: (tripId: string, fromId: string, toId: string, amountMinor: number, done = false) =>
     post<Transfer>(`/api/trips/${tripId}/transfers`, { fromId, toId, amountMinor, done }),
 
-  deleteTransfer: (id: string) =>
-    fetch(`/api/transfers/${id}`, { method: 'DELETE' }).then(j<{ ok: true }>),
+  deleteTransfer: (id: string) => del<{ ok: true }>(`/api/transfers/${id}`),
 
   // Распознавание чека: отправляем фото как multipart, получаем позиции + флаги сверки.
   recognize: (files: File[]) => {
     const fd = new FormData();
     for (const f of files) fd.append('image', f);
-    return fetch('/api/recognize', { method: 'POST', body: fd }).then(j<RecognizedReceipt>);
+    // content-type не ставим — его с boundary выставит сам FormData; initData прокидываем.
+    return fetch('/api/recognize', { method: 'POST', headers: headers(false), body: fd }).then(j<RecognizedReceipt>);
   },
 };
 
