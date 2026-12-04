@@ -299,7 +299,7 @@ function PhotoExpense({ trip, members, onDone, onCancel }: { trip: Trip; members
       <>
         <header className="top"><h1>Чек по фото</h1></header>
         <label className="shoot">
-          <input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => onPick(e.target.files)} />
+          <input type="file" accept="image/*" multiple hidden onChange={(e) => onPick(e.target.files)} />
           {status === 'loading' ? <span className="spinner" /> : <><span className="cam">📷</span><span>Выбрать фото чека</span></>}
         </label>
         {status === 'error' && <div className="banner error">{error}</div>}
