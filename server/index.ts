@@ -183,9 +183,31 @@ app.delete('/api/transfers/:id', async (req) => {
   return { ok: true };
 });
 
+// --- Прод: один сервер отдаёт и API, и собранный фронт (Mini App) с одного адреса ---
+// В dev фронт крутит Vite (порт 5173, прокси /api → сюда), поэтому статику не раздаём.
+// В проде (SERVE_STATIC=1, ставим в Dockerfile) отдаём web-сборку из ../dist-web.
+if (process.env.SERVE_STATIC) {
+  const fastifyStatic = (await import('@fastify/static')).default;
+  const { fileURLToPath } = await import('node:url');
+  const { dirname, join } = await import('node:path');
+  const here = dirname(fileURLToPath(import.meta.url));
+  const webRoot = join(here, '..', 'dist-web');
+  await app.register(fastifyStatic, { root: webRoot });
+  // SPA-фолбэк: любой не-API GET, который не нашёлся файлом, отдаёт index.html.
+  app.setNotFoundHandler((req, reply) => {
+    if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+      return reply.sendFile('index.html');
+    }
+    reply.code(404).send({ error: 'Не найдено' });
+  });
+}
+
+// В dev слушаем только localhost; в проде (за прокси хостинга) — все интерфейсы.
+const HOST = process.env.HOST ?? (process.env.SERVE_STATIC ? '0.0.0.0' : '127.0.0.1');
+
 app
-  .listen({ port: PORT, host: '127.0.0.1' })
-  .then(() => app.log.info(`API на http://127.0.0.1:${PORT}`))
+  .listen({ port: PORT, host: HOST })
+  .then(() => app.log.info(`Сервер на http://${HOST}:${PORT}`))
   .catch((err) => {
     app.log.error(err);
     process.exit(1);

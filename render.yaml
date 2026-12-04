@@ -1,0 +1,22 @@
+# Деплой «Пополам» на Render как Blueprint.
+# Render → New → Blueprint → выбрать репозиторий DashaLevitan/popolam.
+# Диск нужен, чтобы база SQLite (файл) пережила перезапуски и передеплои.
+services:
+  - type: web
+    name: popolam
+    runtime: docker
+    plan: starter            # с постоянным диском; free-тариф диск не поддерживает
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SERVE_STATIC
+        value: "1"
+      - key: NODE_ENV
+        value: production
+      - key: POPOLAM_DB
+        value: /data/popolam.db   # база на постоянном диске
+      - key: ANTHROPIC_API_KEY
+        sync: false               # вписать в дашборде Render, в репозиторий не попадает

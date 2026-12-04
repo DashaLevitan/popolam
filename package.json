@@ -9,12 +9,15 @@
     "recognize": "tsx scripts/recognize.ts",
     "dev:server": "tsx watch server/index.ts",
     "dev:web": "vite",
-    "build:web": "vite build"
+    "build:web": "vite build",
+    "build": "vite build",
+    "start": "tsx server/index.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.9",
+    "@fastify/static": "^8.3.0",
     "better-sqlite3": "^13.2.0",
     "fastify": "^5.12.8",
     "react": "^19.3.1",
